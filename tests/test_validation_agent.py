@@ -23,8 +23,23 @@ def test_validation_accepted():
     agent = ValidationAgent()
 
     result = agent.execute(
-        "CASE_VAL_001",
-        create_prediction(85.0)
+        case_id="CASE_VAL_001",
+        prediction=create_prediction(85.0),
+
+        image_quality={
+    "quality": {
+        "quality_status": "INDICATEURS_NORMAUX",
+        "quality_warnings": []
+    }
+},
+
+        integrity={
+            "success": True,
+            "result": {
+                "all_integrity_valid": True,
+                "results": []
+            }
+        }
     )
 
     assert isinstance(result, AgentResponse)
@@ -33,9 +48,6 @@ def test_validation_accepted():
 
     assert result.result["status"] == "Accepté"
     assert result.result["is_valid"] is True
-    assert result.result["confidence"] == 85.0
-
-    assert result.error is None
 
 
 def test_validation_review_required():

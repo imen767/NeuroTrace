@@ -1,0 +1,12 @@
+{
+    "source_image": "processed.png",
+    "predicted_class": "glioma",
+    "explained_class": "glioma",
+    "confidence": 90.63,
+    "target_layer": "layer4[-1]",
+    "method": "Grad-CAM",
+    "generated_at": "2026-11-12T20:05:20.546150+00:00",
+    "heatmap_file": "processed_heatmap.png",
+    "overlay_file": "processed_gradcam.png",
+    "interpretation_limit": "Visualisation explicative expérimentale, ne constituant pas une segmentation ni un diagnostic médical."
+}

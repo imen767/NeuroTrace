@@ -32,42 +32,38 @@ class OrchestratorAgent:
         self.explainability_agent = explainability_agent
         self.blockchain_agent = blockchain_agent or BlockchainAgent()
 
-    def _register(
-        self,
-        state: WorkflowState,
-        source_path: str,
-        artifact_type: str,
-        category: str,
-        parent_artifact_id=None,
-        model_version="N/A"
-    ) -> dict:
-        """Enregistre un artefact dans le stockage et Fabric."""
+    # ---------------------------------------------------------
+    # OUTILS INTERNES
+    # ---------------------------------------------------------
 
-        result = self.blockchain_agent.register_artifact(
-            case_id=state.case_id,
-            source_path=source_path,
-            artifact_type=artifact_type,
-            category=category,
-            parent_artifact_id=parent_artifact_id,
-            model_version=model_version
-        )
+    def _unpack_response(self, response):
+        """
+        Convertit AgentResponse en dictionnaire exploitable.
+        Compatible également avec les anciens dictionnaires.
+        """
 
-        if not result.get("success"):
-            raise RuntimeError(
-                f"Échec d'enregistrement de {artifact_type} : "
-                f"{result.get('error')}"
+        if hasattr(response, "model_dump"):
+            data = response.model_dump()
+        elif isinstance(response, dict):
+            data = response
+        else:
+            raise TypeError(
+                f"Type de réponse agent non supporté : {type(response)}"
             )
 
-        state.log_step(
-            agent="blockchain_agent",
-            status="success",
-            message=(
-                f"{artifact_type} enregistré. "
-                f"Statut Fabric : {result.get('blockchain_status')}"
-            )
-        )
+        success = data.get("success", False)
+        result = data.get("result", data)
 
-        return result
+        error = data.get("error")
+
+        if isinstance(error, dict):
+            error_message = error.get("message", "Erreur inconnue.")
+        elif error is not None:
+            error_message = str(error)
+        else:
+            error_message = "L'agent a échoué sans fournir de détail."
+
+        return success, result, data, error_message
 
     def _save_json(self, path: Path, data: dict) -> str:
         """Sauvegarde un résultat au format JSON."""
@@ -78,6 +74,127 @@ class OrchestratorAgent:
             json.dump(data, file, ensure_ascii=False, indent=4)
 
         return str(path)
+
+    def _register(
+        self,
+        state: WorkflowState,
+        source_path: str,
+        artifact_type: str,
+        category: str,
+        parent_artifact_id=None,
+        model_version="N/A"
+    ) -> dict:
+        """Enregistre un artefact dans PostgreSQL et Hyperledger Fabric."""
+
+        response = self.blockchain_agent.register_artifact(
+            case_id=state.case_id,
+            source_path=source_path,
+            artifact_type=artifact_type,
+            category=category,
+            parent_artifact_id=parent_artifact_id,
+            model_version=model_version
+        )
+
+        success, result, data, error_message = (
+            self._unpack_response(response)
+        )
+
+        if not success:
+            raise RuntimeError(
+                f"Échec d'enregistrement de {artifact_type} : "
+                f"{error_message}"
+            )
+
+        blockchain_status = result.get(
+            "blockchain_status", "inconnu"
+        )
+
+        # Un parent doit être présent sur Fabric avant
+        # l'enregistrement de son artefact enfant.
+        if blockchain_status != "registered":
+            raise RuntimeError(
+                f"Artefact {artifact_type} enregistré localement, "
+                f"mais son enregistrement Fabric n'est pas confirmé. "
+                f"Statut : {blockchain_status}"
+            )
+
+        state.log_step(
+            agent="blockchain_agent",
+            status="success",
+            message=(
+                f"{artifact_type} enregistré. "
+                f"Statut Fabric : {blockchain_status}"
+            )
+        )
+
+        return result
+
+    def _extract_image_quality(self, preprocessing_result):
+        """
+        Extrait les indicateurs de qualité retournés
+        par le PreprocessingAgent.
+        """
+
+        metadata = preprocessing_result.get("metadata", {})
+
+        candidates = [
+            preprocessing_result.get("quality"),
+            preprocessing_result.get("image_quality"),
+            metadata.get("quality"),
+            metadata.get("image_quality"),
+            metadata,
+            preprocessing_result
+        ]
+
+        for candidate in candidates:
+            if not isinstance(candidate, dict):
+                continue
+
+            if (
+                "quality_status" in candidate
+                or "quality_warnings" in candidate
+            ):
+                return {
+                    "success": True,
+                    "quality": candidate
+                }
+
+        return None
+
+    def _verify_case(self, state, step_name):
+        """Vérifie l'intégrité des artefacts d'un cas."""
+
+        response = self.blockchain_agent.verify_case(
+            case_id=state.case_id
+        )
+
+        success, result, data, error_message = (
+            self._unpack_response(response)
+        )
+
+        if not success:
+            raise RuntimeError(
+                f"Échec de vérification d'intégrité : {error_message}"
+            )
+
+        state.results[step_name] = data
+
+        all_valid = result.get("all_integrity_valid", False)
+
+        state.log_step(
+            agent="blockchain_agent",
+            status="success" if all_valid else "warning",
+            message=(
+                f"Vérification d'intégrité : "
+                f"{'tous les artefacts sont valides' if all_valid else 'des anomalies ont été détectées'}."
+            )
+        )
+
+        return data
+
+    # ---------------------------------------------------------
+    # EXÉCUTION DU WORKFLOW
+    # ---------------------------------------------------------
 
     def execute(
         self,
@@ -91,10 +208,14 @@ class OrchestratorAgent:
             input_path=input_path,
             output_dir=output_dir
         )
+        created_explainability_agent = False
 
         try:
-            if not case_id:
-                raise ValueError("L'identifiant du cas est obligatoire.")
+            # Vérification des entrées
+            if not case_id or not case_id.strip():
+                raise ValueError(
+                    "L'identifiant du cas est obligatoire."
+                )
 
             image_path = Path(input_path)
 
@@ -109,18 +230,25 @@ class OrchestratorAgent:
             # -------------------------------------------------
             # 1. PRÉTRAITEMENT
             # -------------------------------------------------
+
             state.current_step = "preprocessing_agent"
 
-            preprocessing = self.preprocessing_agent.execute(
+            response = self.preprocessing_agent.execute(
                 case_id=case_id,
                 input_path=str(image_path),
                 output_dir=str(output_directory)
             )
 
-            if not preprocessing.get("success"):
-                raise RuntimeError(preprocessing.get("error"))
+            success, preprocessing, data, error_message = (
+                self._unpack_response(response)
+            )
 
-            state.results["preprocessing"] = preprocessing
+            if not success:
+                raise RuntimeError(
+                    f"Échec du prétraitement : {error_message}"
+                )
+
+            state.results["preprocessing"] = data
 
             state.log_step(
                 "preprocessing_agent",
@@ -130,9 +258,14 @@ class OrchestratorAgent:
 
             processed_path = preprocessing["output_path"]
 
+            image_quality = self._extract_image_quality(
+                preprocessing
+            )
+
             # -------------------------------------------------
-            # 2. ENREGISTREMENT DE L'IMAGE ORIGINALE
+            # 2. ENREGISTREMENT IMAGE ORIGINALE
             # -------------------------------------------------
+
             state.current_step = "register_original"
 
             original_artifact = self._register(
@@ -143,8 +276,9 @@ class OrchestratorAgent:
             )
 
             # -------------------------------------------------
-            # 3. ENREGISTREMENT DE L'IMAGE PRÉTRAITÉE
+            # 3. ENREGISTREMENT IMAGE PRÉTRAITÉE
             # -------------------------------------------------
+
             state.current_step = "register_processed"
 
             processed_artifact = self._register(
@@ -158,33 +292,41 @@ class OrchestratorAgent:
             # -------------------------------------------------
             # 4. ANALYSE IA
             # -------------------------------------------------
+
             state.current_step = "ai_agent"
 
-            prediction = self.ai_agent.execute(
+            response = self.ai_agent.execute(
                 case_id=case_id,
                 image_path=processed_path
             )
 
-            if not prediction.get("success"):
-                raise RuntimeError(prediction.get("error"))
+            success, prediction, data, error_message = (
+                self._unpack_response(response)
+            )
 
-            state.results["prediction"] = prediction
+            if not success:
+                raise RuntimeError(
+                    f"Échec de la prédiction IA : {error_message}"
+                )
+
+            state.results["prediction"] = data
+
+            predicted_class = prediction["predicted_class"]
+            model_version = prediction.get("model_id") or "N/A"
 
             state.log_step(
                 "ai_agent",
                 "success",
-                f"Classe prédite : {prediction['predicted_class']}"
+                f"Classe prédite : {predicted_class}"
             )
 
-            model_version = prediction.get("model_id") or "N/A"
-
-            # Sauvegarder la prédiction
+            # Sauvegarde de la prédiction
             prediction_path = self._save_json(
                 output_directory / "results" / "prediction.json",
                 prediction
             )
 
-            # Enregistrer la prédiction sur Fabric
+            # Enregistrement de la prédiction
             prediction_artifact = self._register(
                 state=state,
                 source_path=prediction_path,
@@ -195,31 +337,54 @@ class OrchestratorAgent:
             )
 
             # -------------------------------------------------
-            # 5. VALIDATION
+            # 5. VÉRIFICATION AVANT VALIDATION
             # -------------------------------------------------
-            state.current_step = "validation_agent"
 
-            validation = self.validation_agent.execute(
-                case_id=case_id,
-                prediction=prediction
+            state.current_step = "integrity_verification_before_validation"
+
+            integrity_data = self._verify_case(
+                state,
+                "integrity_before_validation"
             )
 
-            if not validation.get("success"):
-                raise RuntimeError(validation.get("error"))
+            # -------------------------------------------------
+            # 6. VALIDATION
+            # -------------------------------------------------
 
-            state.results["validation"] = validation
+            state.current_step = "validation_agent"
+
+            response = self.validation_agent.execute(
+                case_id=case_id,
+                prediction=response,
+                image_quality=image_quality,
+                integrity=integrity_data
+            )
+            success, validation, data, error_message = (
+                self._unpack_response(response)
+            )
+
+            if not success:
+                raise RuntimeError(
+                    f"Échec de la validation : {error_message}"
+                )
+
+            state.results["validation"] = data
+
+            validation_status = validation["status"]
 
             state.log_step(
                 "validation_agent",
                 "success",
-                f"Statut de validation : {validation['status']}"
+                f"Statut de validation : {validation_status}"
             )
 
+            # Sauvegarde de la validation
             validation_path = self._save_json(
                 output_directory / "results" / "validation.json",
                 validation
             )
 
+            # Enregistrement de la validation
             validation_artifact = self._register(
                 state=state,
                 source_path=validation_path,
@@ -230,25 +395,33 @@ class OrchestratorAgent:
             )
 
             # -------------------------------------------------
-            # 6. EXPLICABILITÉ CONDITIONNELLE
+            # 7. EXPLICABILITÉ CONDITIONNELLE
             # -------------------------------------------------
-            if validation["status"] in ("Accepté", "Révision requise"):
+
+            if validation_status in ("Accepté", "Révision requise"):
 
                 state.current_step = "explainability_agent"
 
                 if self.explainability_agent is None:
                     self.explainability_agent = ExplainabilityAgent()
+                    created_explainability_agent = True
 
-                explanation = self.explainability_agent.execute(
+                response = self.explainability_agent.execute(
                     case_id=case_id,
                     image_path=processed_path,
-                    output_dir=str(output_directory / "explanations"),
-                    target_class=prediction["predicted_class"]
+                    output_dir=str(
+                        output_directory / "explanations"
+                    ),
+                    target_class=predicted_class
                 )
 
-                if explanation.get("success"):
+                success, explanation, data, error_message = (
+                    self._unpack_response(response)
+                )
 
-                    state.results["explanation"] = explanation
+                state.results["explanation"] = data
+
+                if success:
 
                     state.log_step(
                         "explainability_agent",
@@ -274,6 +447,7 @@ class OrchestratorAgent:
                     explanation_artifacts = []
 
                     for file_path, artifact_type in explanation_files:
+
                         artifact = self._register(
                             state=state,
                             source_path=file_path,
@@ -284,6 +458,7 @@ class OrchestratorAgent:
                             ],
                             model_version=model_version
                         )
+
                         explanation_artifacts.append(artifact)
 
                     state.results["explanation_artifacts"] = (
@@ -291,75 +466,51 @@ class OrchestratorAgent:
                     )
 
                 else:
-                    state.results["explanation"] = explanation
-
                     state.log_step(
                         "explainability_agent",
                         "warning",
-                        explanation.get("error", "Échec de Grad-CAM.")
+                        error_message
                     )
 
             else:
                 state.log_step(
                     "explainability_agent",
                     "skipped",
-                    "Explication ignorée car la prédiction est rejetée."
+                    "Grad-CAM ignoré car la prédiction est rejetée."
                 )
 
             # -------------------------------------------------
-            # 7. VÉRIFICATION DE L'INTÉGRITÉ
+            # 8. VÉRIFICATION FINALE
             # -------------------------------------------------
-            state.current_step = "integrity_verification"
 
-            registered_artifacts = [
-                original_artifact,
-                processed_artifact,
-                prediction_artifact,
-                validation_artifact
-            ]
+            state.current_step = "final_integrity_verification"
 
-            registered_artifacts.extend(
-                state.results.get("explanation_artifacts", [])
+            final_integrity = self._verify_case(
+                state,
+                "final_integrity_verification"
             )
 
-            verification_results = []
-
-            for artifact in registered_artifacts:
-                verification = self.blockchain_agent.verify_artifact(
-                    artifact["artifact_id"]
-                )
-
-                verification_results.append(verification)
-
-                status = (
-                    "success"
-                    if verification.get("integrity_valid")
-                    else "warning"
-                )
-
-                state.log_step(
-                    "blockchain_agent",
-                    status,
-                    (
-                        f"Vérification de {artifact['artifact_id']} : "
-                        f"{verification.get('status', 'Échec')}"
-                    )
-                )
-
-            state.results["integrity_verification"] = (
-                verification_results
-            )
+            all_valid = final_integrity.get(
+                "result", {}
+            ).get("all_integrity_valid", False)
 
             # -------------------------------------------------
-            # 8. FIN DU WORKFLOW
+            # 9. FIN DU WORKFLOW
             # -------------------------------------------------
+
             state.complete()
 
-            if any(
-                not item.get("integrity_valid")
-                for item in verification_results
-            ):
+            if not all_valid:
                 state.status = "termine_avec_avertissements"
+
+                state.log_step(
+                    agent="orchestrator",
+                    status="warning",
+                    message=(
+                        "Le workflow est terminé, mais "
+                        "des problèmes d'intégrité ont été détectés."
+                    )
+                )
 
             return state.to_dict()
 
@@ -373,8 +524,10 @@ class OrchestratorAgent:
             return state.to_dict()
 
         finally:
-            if self.explainability_agent is not None:
+            if created_explainability_agent:
                 try:
                     self.explainability_agent.close()
                 except Exception:
                     pass
+                finally:
+                    self.explainability_agent = None

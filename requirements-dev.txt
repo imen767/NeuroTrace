@@ -1,0 +1,11 @@
+
+# Dépendances principales
+-r requirements.txt
+
+# Tests
+httpx
+pytest==9.2.0
+
+# Analyse et scripts expérimentaux
+pandas==3.1.0
+imutils==0.5.4

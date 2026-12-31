@@ -1,0 +1,27 @@
+{
+    "original_filename": "Te-gl_1.jpg",
+    "original_format": "JPEG",
+    "original_color_mode": "RGB",
+    "original_width": 354,
+    "original_height": 442,
+    "processed_width": 224,
+    "processed_height": 224,
+    "processed_color_mode": "RGB",
+    "operations": [
+        "Validation de l'image",
+        "Evaluation technique de la qualité de l'image",
+        "Conversion du format couleur en RGB",
+        "Redimensionnement en 224x224",
+        "Enregistrement de l'image prétraitée en PNG"
+    ],
+    "quality": {
+        "brightness_mean": 66.03,
+        "contrast_std": 60.05,
+        "sharpness_laplacian": 195.22,
+        "pixel_std": 60.05,
+        "quality_warnings": [],
+        "quality_status": "INDICATEURS_NORMAUX",
+        "evaluation_method": "Heuristiques techniques expérimentales"
+    },
+    "processing_date": "2026-11-12T19:59:08.619134+00:00"
+}

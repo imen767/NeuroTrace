@@ -1,0 +1,33 @@
+{
+    "case_id": "CASE_FULL_1C9342E9",
+    "status": "Accepté",
+    "is_valid": true,
+    "confidence": 90.63,
+    "reasons": [
+        "Le niveau de confiance est supérieur ou égal à 80 %.",
+        "Les indicateurs techniques de qualité de l'image sont normaux.",
+        "L'intégrité des artefacts vérifiés est confirmée.",
+        "Décision finale : Accepté."
+    ],
+    "checks": {
+        "confidence": {
+            "value": 90.63,
+            "valid": true,
+            "status": "VALIDE"
+        },
+        "prediction_coherence": {
+            "valid": true,
+            "status": "VERIFIEE",
+            "message": "La classe prédite correspond au score le plus élevé et au niveau de confiance."
+        },
+        "image_quality": {
+            "status": "NORMALE",
+            "warnings": [],
+            "valid": true
+        },
+        "artifact_integrity": {
+            "valid": true,
+            "status": "INTEGRITE_VERIFIEE"
+        }
+    }
+}

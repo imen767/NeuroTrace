@@ -1,0 +1,12 @@
+{
+    "case_id": "CASE_FULL_5A9B1879",
+    "predicted_class": "glioma",
+    "confidence": 90.63,
+    "class_scores": {
+        "glioma": 90.63,
+        "meningioma": 7.46,
+        "notumor": 0.11,
+        "pituitary": 1.8
+    },
+    "model_id": "Abuzaid01/brain-tumor-resnet50-classifier"
+}

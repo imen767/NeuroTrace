@@ -2,6 +2,17 @@
 
 Pour la présentation, ouvrir [NeuroTrace_Final.ipynb](NeuroTrace_Final.ipynb). Les deux autres notebooks sont des versions de travail. Les résultats sont intégrés au notebook final. Les données d’entraînement, les poids, les secrets et la base locale sont exclus du dépôt.
 
+## Équipe du projet
+
+| Membre | Profil GitHub |
+| --- | --- |
+| Imen Abdelmoula | [@imen767](https://github.com/imen767) |
+| Farah Abdelhedi | [@farahabdelhedi](https://github.com/farahabdelhedi) |
+| Mariem Ammar | [@mariemammar1](https://github.com/mariemammar1) |
+| Meryem Ammar | [@meryemammar-svg](https://github.com/meryemammar-svg) |
+
+L’historique reprend les huit commits du [dépôt d’origine](https://github.com/mariemammar1/Neuro_trace), avec leurs auteurs et leurs dates. La base SQLite locale a été retirée de ces révisions.
+
 ## Configuration avant le démarrage de l’API
 
 Les routes métier exigent désormais une identité HTTP Basic. Sans configuration, elles renvoient 503. Dans le terminal PowerShell qui lancera le serveur, créer par exemple un secret individuel temporaire et le conserver pour la connexion.

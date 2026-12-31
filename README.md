@@ -118,8 +118,8 @@ NeuroTrace_AI/
 ### 1. Cloner le dépôt
 
 ```bash
-git clone https://github.com/imen767/NeuroTrace-Notebook.git
-cd NeuroTrace-Notebook
+git clone https://github.com/imen767/NeuroTrace.git
+cd NeuroTrace
 ```
 
 ### 2. Créer un environnement virtuel
